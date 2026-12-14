@@ -714,3 +714,95 @@ class TestPromptCachingPropagation:
         runner._set_prompt_caching_recursive(parent_metric)
         assert parent_metric.enable_prompt_caching is True
         assert sub_metric.enable_prompt_caching is True
+
+
+class TestStructuredCallForwardsWrapperKwargs:
+    """The structured path forwards the LLM wrapper's stored kwargs to LiteLLM."""
+
+    @staticmethod
+    def _make_handler(llm):
+        class TestHandler(LLMHandler):
+            instruction = 'Answer the question.'
+            input_model = SimpleInput
+            output_model = SimpleOutput
+            fallback_to_parser = True
+
+        TestHandler.llm = llm
+        return TestHandler()
+
+    @staticmethod
+    def _strict_acompletion():
+        """Mimic LiteLLM rejecting temperature=0.0 when reasoning is not disabled."""
+        import litellm
+
+        async def fake(**kwargs):
+            if kwargs.get('temperature') == 0.0 and 'reasoning_effort' not in kwargs:
+                raise litellm.exceptions.UnsupportedParamsError(
+                    message='temperature not supported with reasoning',
+                    model=kwargs.get('model'),
+                    llm_provider='openai',
+                )
+            return create_mock_response()
+
+        return AsyncMock(side_effect=fake)
+
+    @pytest.mark.asyncio
+    async def test_reasoning_effort_forwarded_and_no_parser_fallback(self):
+        from axion.llm_registry import LLMRegistry
+
+        llm = LLMRegistry('openai', api_key='test-key').get_llm(
+            'gpt-6-sol', temperature=0.0, reasoning_effort='none'
+        )
+        handler = self._make_handler(llm)
+
+        with patch(
+            'litellm.acompletion', new=self._strict_acompletion()
+        ) as mock_acompletion:
+            with patch('litellm.completion_cost', return_value=0.001):
+                await handler.execute({'query': 'What is 2+2?'})
+
+        assert mock_acompletion.call_count == 1
+        call_kwargs = mock_acompletion.call_args.kwargs
+        assert call_kwargs['reasoning_effort'] == 'none'
+        assert call_kwargs['temperature'] == 0.0
+        assert call_kwargs['response_format']['type'] == 'json_schema'
+
+    @pytest.mark.asyncio
+    async def test_explicit_handler_keys_win_over_wrapper_kwargs(self):
+        llm = MockLLM(model='gpt-6-sol', temperature=0.0)
+        llm._api_key = 'handler-key'
+        llm._kwargs = {
+            'temperature': 0.9,
+            'num_retries': 5,
+            'model': 'other-model',
+            'api_key': 'wrapper-key',
+            'reasoning_effort': 'none',
+        }
+        handler = self._make_handler(llm)
+
+        with patch('litellm.acompletion', new_callable=AsyncMock) as mock_acompletion:
+            mock_acompletion.return_value = create_mock_response()
+            with patch('litellm.completion_cost', return_value=0.001):
+                await handler.execute({'query': 'What is 2+2?'})
+
+        call_kwargs = mock_acompletion.call_args.kwargs
+        assert call_kwargs['temperature'] == 0.0
+        assert call_kwargs['num_retries'] == 0
+        assert call_kwargs['model'] == 'gpt-6-sol'
+        assert call_kwargs['api_key'] == 'handler-key'
+        assert call_kwargs['reasoning_effort'] == 'none'
+        assert llm._kwargs['temperature'] == 0.9
+
+    @pytest.mark.asyncio
+    async def test_llm_without_kwargs_attribute(self):
+        llm = MockLLM(model='gpt-6-sol')
+        assert not hasattr(llm, '_kwargs')
+        handler = self._make_handler(llm)
+
+        with patch('litellm.acompletion', new_callable=AsyncMock) as mock_acompletion:
+            mock_acompletion.return_value = create_mock_response()
+            with patch('litellm.completion_cost', return_value=0.001):
+                result = await handler.execute({'query': 'What is 2+2?'})
+
+        assert isinstance(result, SimpleOutput)
+        assert 'reasoning_effort' not in mock_acompletion.call_args.kwargs
