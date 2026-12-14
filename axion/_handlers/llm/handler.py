@@ -377,6 +377,14 @@ class LLMHandler(BaseHandler, Generic[InputModel, OutputModel]):
 
         return points
 
+    def _get_llm_extra_kwargs(self) -> Dict[str, Any]:
+        """Return a copy of the extra completion kwargs stored on the LLM wrapper.
+
+        LiteLLMWrapper keeps provider params such as `reasoning_effort` in `_kwargs`.
+        LLMs without that attribute contribute nothing.
+        """
+        return dict(getattr(self.llm, '_kwargs', None) or {})
+
     async def _execute_structured_call(
         self,
         messages: List[Dict[str, str]],
@@ -424,6 +432,7 @@ class LLMHandler(BaseHandler, Generic[InputModel, OutputModel]):
                     # Extract API key from LLM wrapper to ensure provider-agnostic auth
                     api_key = getattr(self.llm, '_api_key', None)
                     call_kwargs = {
+                        **self._get_llm_extra_kwargs(),
                         'model': model_name,
                         'messages': messages,
                         'response_format': response_format,
