@@ -124,6 +124,14 @@ class AxionConfig(BaseModel):
     api_base_url: Optional[str] = Field(
         default=None, description='Optional base URL for compatible APIs.'
     )
+    llm_extra_headers: Optional[str] = Field(
+        default=None,
+        description=(
+            'Extra HTTP headers sent with every LiteLLM completion call, one '
+            '`Name: Value` per line. Use for a proxy or gateway that reads '
+            'request headers.'
+        ),
+    )
 
     litellm_verbose: bool = Field(
         default=False,

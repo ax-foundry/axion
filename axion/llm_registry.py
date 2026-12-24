@@ -205,6 +205,26 @@ def resolve_temperature(model: str, requested: Optional[float]) -> float:
     return 0.0 if requested is None else requested
 
 
+def parse_header_lines(raw: Optional[str]) -> Dict[str, str]:
+    """Parse `Name: Value` lines into a header dict.
+
+    Blank lines are skipped. The name ends at the first colon, so a value may
+    contain colons. A line with no colon or an empty name raises `ValueError`
+    that names the line number and never the line, since a value may be a secret.
+    """
+    headers: Dict[str, str] = {}
+    for number, line in enumerate((raw or '').splitlines(), start=1):
+        if not line.strip():
+            continue
+        name, separator, value = line.partition(':')
+        if not separator or not name.strip():
+            raise ValueError(
+                f'LLM_EXTRA_HEADERS line {number} is not in `Name: Value` form'
+            )
+        headers[name.strip()] = value.strip()
+    return headers
+
+
 class LiteLLMWrapper:
     """
     Lightweight LLM wrapper for LiteLLM-based execution.
@@ -243,7 +263,8 @@ class LiteLLMWrapper:
             provider: Provider identifier for metadata
             temperature: Generation temperature (0.0-1.0)
             api_key: Optional API key for the provider
-            **kwargs: Additional model configuration
+            **kwargs: Additional model configuration, passed to each LiteLLM
+                call. `extra_headers` is merged over `settings.llm_extra_headers`.
         """
         self.model = model
         if temperature is None:
@@ -252,6 +273,13 @@ class LiteLLMWrapper:
             self.temperature = temperature
         self._provider = provider
         self._api_key = api_key
+        # Headers from settings apply to every call; a header passed here wins.
+        default_headers = parse_header_lines(settings.llm_extra_headers)
+        if default_headers:
+            kwargs['extra_headers'] = {
+                **default_headers,
+                **(kwargs.get('extra_headers') or {}),
+            }
         self._kwargs = kwargs
 
         # Create a metadata-like object for compatibility with handler code

@@ -768,6 +768,24 @@ class TestStructuredCallForwardsWrapperKwargs:
         assert call_kwargs['response_format']['type'] == 'json_schema'
 
     @pytest.mark.asyncio
+    async def test_settings_headers_reach_the_structured_call(self, monkeypatch):
+        from axion._core.environment import settings
+        from axion.llm_registry import LLMRegistry
+
+        monkeypatch.setattr(settings, 'llm_extra_headers', 'x-tags: a:1,b:2')
+        llm = LLMRegistry('anthropic', api_key='test-key').get_llm('claude-sonnet-4-6')
+        handler = self._make_handler(llm)
+
+        with patch(
+            'litellm.acompletion', new=AsyncMock(return_value=create_mock_response())
+        ) as mock_acompletion:
+            with patch('litellm.completion_cost', return_value=0.001):
+                await handler.execute({'query': 'What is 2+2?'})
+
+        call_kwargs = mock_acompletion.call_args.kwargs
+        assert call_kwargs['extra_headers'] == {'x-tags': 'a:1,b:2'}
+
+    @pytest.mark.asyncio
     async def test_explicit_handler_keys_win_over_wrapper_kwargs(self):
         llm = MockLLM(model='gpt-6-sol', temperature=0.0)
         llm._api_key = 'handler-key'
