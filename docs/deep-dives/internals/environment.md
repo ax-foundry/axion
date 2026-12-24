@@ -51,6 +51,7 @@ The following settings are available. Environment variables are case-insensitive
 | `llm_model_name` | `LLM_MODEL_NAME` | `'gpt-6-sol'` | Default language model name. |
 | `embedding_model_name` | `EMBEDDING_MODEL_NAME` | `'text-embedding-ada-002'` | Default embedding model name. |
 | `api_base_url` | `API_BASE_URL` | `None` | Optional base URL for OpenAI-compatible APIs. |
+| `llm_extra_headers` | `LLM_EXTRA_HEADERS` | `None` | Extra HTTP headers for every LiteLLM completion call, one `Name: Value` per line. A header passed to `get_llm(..., extra_headers=...)` wins. |
 | `litellm_verbose` | `LITELLM_VERBOSE` | `False` | Enable verbose logging for LiteLLM debugging. |
 
 ### API Key Settings

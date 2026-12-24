@@ -474,3 +474,60 @@ def test_base_provider_create_llm_not_abstract():
 def test_reasoning_models_default_to_fixed_temperature(model, expected):
     """Models that reject temperature=0 are pinned to 1.0 unless overridden."""
     assert LiteLLMWrapper(model=model).temperature == expected
+
+
+# =============================================================================
+# Extra headers from settings
+# =============================================================================
+
+
+def test_parse_header_lines_reads_name_value_lines():
+    from axion.llm_registry import parse_header_lines
+
+    raw = 'x-tags: a:1,b:2\n\n  x-team :  evals  \n'
+
+    assert parse_header_lines(raw) == {'x-tags': 'a:1,b:2', 'x-team': 'evals'}
+
+
+@pytest.mark.parametrize('raw', [None, '', '  \n\n'])
+def test_parse_header_lines_empty_input_gives_no_headers(raw):
+    from axion.llm_registry import parse_header_lines
+
+    assert parse_header_lines(raw) == {}
+
+
+@pytest.mark.parametrize('raw', ['x-ok: 1\nsecret-value', ': value'])
+def test_parse_header_lines_rejects_malformed_line_without_echoing_it(raw):
+    from axion.llm_registry import parse_header_lines
+
+    with pytest.raises(ValueError) as excinfo:
+        parse_header_lines(raw)
+
+    assert 'secret-value' not in str(excinfo.value)
+    assert 'line' in str(excinfo.value)
+
+
+def test_wrapper_sends_settings_headers_on_completion_calls(monkeypatch):
+    monkeypatch.setattr(settings, 'llm_extra_headers', 'x-tags: a:1,b:2')
+    llm = LLMRegistry('anthropic', api_key='test-key').get_llm('claude-sonnet-4-6')
+
+    with patch('litellm.completion') as mock_completion:
+        llm.complete('hello')
+
+    assert mock_completion.call_args.kwargs['extra_headers'] == {'x-tags': 'a:1,b:2'}
+
+
+def test_wrapper_headers_passed_by_caller_win_over_settings(monkeypatch):
+    monkeypatch.setattr(settings, 'llm_extra_headers', 'x-tags: a:1\nx-team: evals')
+
+    llm = LiteLLMWrapper('gpt-6-sol', extra_headers={'x-tags': 'mine'})
+
+    assert llm._kwargs['extra_headers'] == {'x-tags': 'mine', 'x-team': 'evals'}
+
+
+def test_wrapper_adds_no_headers_when_setting_is_unset(monkeypatch):
+    monkeypatch.setattr(settings, 'llm_extra_headers', None)
+
+    llm = LiteLLMWrapper('gpt-6-sol')
+
+    assert 'extra_headers' not in llm._kwargs
